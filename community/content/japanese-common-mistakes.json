@@ -418,6 +418,11 @@
   "wrong": "日本へ旅行を行きたい。",
   "correct": "日本へ旅行に行きたい。",
   "explanation": "Use に行く for purpose. (Pattern set 3)"
-}
+},
+  {
+    "wrong": "会議は三時からで始まります。",
+    "correct": "会議は三時から始まります。",
+    "explanation": "Remove unnecessary particle after から. (Pattern set 1)"
+  }
 ]
 
