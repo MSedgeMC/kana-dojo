@@ -67,6 +67,11 @@ function createAnkiDatabase(options: {
     }
   >;
   schemaVersion?: number;
+  notetypesTable?: Array<{
+    id: number;
+    name: string;
+    fields: Array<{ ord: number; name: string }>;
+  }>;
 }): ArrayBuffer {
   const db = new SQL.Database();
 
@@ -211,6 +216,41 @@ function createAnkiDatabase(options: {
         '',
       ],
     );
+  }
+
+  // Optional normalized note type tables (schema 15+)
+  if (options.notetypesTable) {
+    db.run(`
+      CREATE TABLE notetypes (
+        id INTEGER PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        mtime_secs INTEGER NOT NULL,
+        usn INTEGER NOT NULL,
+        config BLOB NOT NULL
+      )
+    `);
+    db.run(`
+      CREATE TABLE fields (
+        ntid INTEGER NOT NULL,
+        ord INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        config BLOB NOT NULL,
+        PRIMARY KEY (ntid, ord)
+      ) WITHOUT ROWID
+    `);
+    for (const noteType of options.notetypesTable) {
+      db.run("INSERT INTO notetypes VALUES (?, ?, 0, -1, x'')", [
+        noteType.id,
+        noteType.name,
+      ]);
+      for (const field of noteType.fields) {
+        db.run("INSERT INTO fields VALUES (?, ?, ?, x'')", [
+          noteType.id,
+          field.ord,
+          field.name,
+        ]);
+      }
+    }
   }
 
   const data = db.export();
@@ -430,6 +470,32 @@ describe('SQLite Parser', () => {
       expect(noteTypes).toHaveLength(2);
       expect(noteTypes.map(nt => nt.name)).toContain('Basic');
       expect(noteTypes.map(nt => nt.name)).toContain('Cloze');
+      db.close();
+    });
+
+    it('should read field names from the fields table for schema 15+ collections', async () => {
+      const dbBuffer = createAnkiDatabase({
+        schemaVersion: 18,
+        // Schema 15+ clears col.models; note types live in their own tables.
+        models: {},
+        notetypesTable: [
+          {
+            id: 1,
+            name: 'Basic',
+            fields: [
+              { ord: 0, name: 'Front' },
+              { ord: 1, name: 'Back' },
+            ],
+          },
+        ],
+      });
+      const db = await openDatabase(dbBuffer);
+      const schemaVersion = detectSchemaVersion(db);
+
+      const noteTypes = extractNoteTypes(db, schemaVersion);
+
+      expect(noteTypes).toHaveLength(1);
+      expect(noteTypes[0].flds.map(f => f.name)).toEqual(['Front', 'Back']);
       db.close();
     });
   });

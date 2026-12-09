@@ -438,6 +438,45 @@ function parseTemplates(templatesData: unknown[]): Template[] {
 }
 
 /**
+ * Read field definitions from the normalized fields table.
+ *
+ * Schema 15+ collections store note types in dedicated tables and clear
+ * col.models during the upgrade, so this table is the only source of field
+ * names for modern Anki exports.
+ */
+function extractFieldsFromTable(db: Database): Map<number, Field[]> {
+  const fieldsByNoteType = new Map<number, Field[]>();
+
+  try {
+    const result = db.exec(
+      'SELECT ntid, ord, name FROM fields ORDER BY ntid, ord',
+    );
+    if (result.length === 0) {
+      return fieldsByNoteType;
+    }
+
+    for (const row of result[0].values) {
+      const noteTypeId = row[0] as number;
+      const field: Field = {
+        name: (row[2] as string) || '',
+        ord: row[1] as number,
+        sticky: false,
+        rtl: false,
+        font: 'Arial',
+        size: 20,
+      };
+      const existing = fieldsByNoteType.get(noteTypeId) || [];
+      existing.push(field);
+      fieldsByNoteType.set(noteTypeId, existing);
+    }
+  } catch {
+    // Older databases may not have the normalized fields table
+  }
+
+  return fieldsByNoteType;
+}
+
+/**
  * Extract note types from the database
  * Handles both legacy (col.models JSON) and modern (notetypes table) formats
  */
@@ -464,8 +503,18 @@ export function extractNoteTypes(
             tmpls: [],
           });
         }
-        // If we got note types from the table, try to get field info from col.models as fallback
+        // If we got note types from the table, populate fields from the
+        // normalized fields table and fall back to col.models for anything
+        // still missing.
         if (noteTypes.length > 0) {
+          const fieldsByNoteType = extractFieldsFromTable(db);
+          for (const noteType of noteTypes) {
+            const fields = fieldsByNoteType.get(noteType.id);
+            if (fields && fields.length > 0) {
+              noteType.flds = fields;
+            }
+          }
+
           const colResult = db.exec('SELECT models FROM col LIMIT 1');
           if (colResult.length > 0 && colResult[0].values.length > 0) {
             const modelsJson = colResult[0].values[0][0] as string;
@@ -481,9 +530,11 @@ export function extractNoteTypes(
                     | undefined;
                   if (modelData) {
                     noteType.type = (modelData.type as number) || 0;
-                    noteType.flds = parseFields(
-                      (modelData.flds as unknown[]) || [],
-                    );
+                    if (noteType.flds.length === 0) {
+                      noteType.flds = parseFields(
+                        (modelData.flds as unknown[]) || [],
+                      );
+                    }
                     noteType.tmpls = parseTemplates(
                       (modelData.tmpls as unknown[]) || [],
                     );
